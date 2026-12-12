@@ -222,3 +222,38 @@ const GLOSSARY = [
   ['Таймінг', 'Момент, коли герой стає сильним (наприклад, зібрав BKB) — найкращий час тиснути.'], ['Тильт', 'Стан, коли через злість граєш гірше.'],
   ['Мета', 'Герої та предмети, які зараз найсильніші.'], ['Хард/софт сапорт', '5 — купує варди й майже не фармить, 4 — більше бігає і ганкає.'],
 ];
+
+// ---------- Драфт ----------
+// Типові позиції героїв (бонус до оцінки з ролей OpenDota). Нові герої, яких тут немає, оцінюються лише за ролями.
+const POS_LIST = {
+  2: 'invoker storm_spirit queenofpain puck ember_spirit void_spirit templar_assassin lina zuus tinker nevermore obsidian_destroyer death_prophet leshrac sniper kunkka pangolier huskar viper dragon_knight arc_warden batrider keeper_of_the_light necrolyte primal_beast monkey_king broodmother razor windrunner lone_druid meepo pugna morphling alchemist tiny earth_spirit',
+  3: 'axe mars centaur tidehunter bristleback dark_seer sand_king beastmaster brewmaster legion_commander abyssal_underlord night_stalker doom_bringer enigma batrider magnataur slardar viper visage razor primal_beast dawnbreaker phoenix furion venomancer shredder death_prophet necrolyte omniknight timbersaw pangolier kunkka dragon_knight',
+  4: 'earthshaker tusk spirit_breaker rubick mirana nyx_assassin rattletrap earth_spirit snapfire hoodwink skywrath_mage pudge bounty_hunter marci techies phoenix dark_willow shadow_demon tiny weaver windrunner clinkz pangolier void_spirit',
+  5: 'crystal_maiden lion witch_doctor dazzle oracle lich warlock vengefulspirit shadow_shaman ancient_apparition jakiro treant disruptor grimstroke winter_wyvern wisp chen enchantress bane silencer ogre_magi undying elder_titan snapfire ringmaster abaddon keeper_of_the_light shadow_demon',
+};
+// Особливості ворогів → що збирати проти них. who: c — коровим (1–3), s — саппортам (4–5), a — усім
+const TRAITS = [
+  { id: 'invis', ico: '👻', name: 'невидимі герої', heroes: 'riki clinkz bounty_hunter weaver nyx_assassin mirana treant invoker sand_king templar_assassin', items: [['dust', 'a'], ['ward_sentry', 's']],
+    why: 'Вони підкрадаються невидимими. Тримай Dust і Sentry — без них ти їх просто не побачиш.' },
+  { id: 'heal', ico: '💚', name: 'багато лікування', heroes: 'alchemist huskar necrolyte dazzle omniknight oracle abaddon wisp chen witch_doctor treant life_stealer morphling slark undying', items: [['spirit_vessel', 's'], ['skadi', 'c'], ['shivas_guard', 'c']],
+    why: 'Вороги швидко відновлюються. Предмети, що ріжуть лікування, не дадуть їм «відхилитися».' },
+  { id: 'evasion', ico: '💨', name: 'ухилення від ударів', heroes: 'phantom_assassin windrunner brewmaster', items: [['monkey_king_bar', 'c'], ['bloodthorn', 'c']],
+    why: 'Твої удари будуть промахуватися. MKB робить так, що удари завжди влучають.' },
+  { id: 'illus', ico: '👥', name: 'ілюзії та юніти', heroes: 'phantom_lancer naga_siren terrorblade chaos_knight meepo broodmother lycan furion enigma beastmaster venomancer lone_druid visage', items: [['mjollnir', 'c'], ['bfury', 'c'], ['crimson_guard', 'c'], ['shivas_guard', 'c']],
+    why: 'Багато ворожих юнітів — потрібні предмети, що б\'ють по площі або захищають від багатьох ударів.' },
+  { id: 'single', ico: '🎯', name: 'сильний контроль в одну ціль', heroes: 'lion shadow_shaman doom_bringer legion_commander bane batrider beastmaster pudge rubick', items: [['sphere', 'c'], ['lotus_orb', 'a'], ['black_king_bar', 'c'], ['glimmer_cape', 's']],
+    why: 'Тебе будуть ловити одним скілом. Linken\'s або Lotus відіб\'ють його, BKB не дасть оглушити.' },
+];
+const TRAIT_COUNT = [ // за ролями всієї ворожої команди
+  { id: 'magic', ico: '🔮', name: 'багато магічної шкоди', role: 'Nuker', min: 3, items: [['black_king_bar', 'c'], ['pipe', 's'], ['eternal_shroud', 'c'], ['glimmer_cape', 's']],
+    why: 'Вороги вбивають скілами. BKB для корів, Pipe чи Glimmer від саппортів рятують усю команду.' },
+  { id: 'stuns', ico: '💫', name: 'багато оглушень', role: 'Disabler', min: 3, items: [['black_king_bar', 'c'], ['manta', 'c'], ['force_staff', 's'], ['glimmer_cape', 's']],
+    why: 'Тебе постійно оглушуватимуть. Без BKB у бійці ти просто стоятимеш.' },
+  { id: 'phys', ico: '🗡', name: 'сильні керрі, що б\'ють рукою', role: 'Carry', min: 3, items: [['ghost', 's'], ['heavens_halberd', 'c'], ['crimson_guard', 'c'], ['solar_crest', 's'], ['shivas_guard', 'c']],
+    why: 'Вороги вбивають ударами. Броня, Ghost чи Halberd різко зменшують їхню шкоду.' },
+];
+const LANES = [ // позиції на лініях; хто проти кого стоїть
+  { name: 'Легка лінія', hint: 'низ за Світлих · верх за Темних', ours: [1, 5], theirs: [3, 4] },
+  { name: 'Мід', hint: 'центр', ours: [2], theirs: [2] },
+  { name: 'Складна лінія', hint: 'верх за Світлих · низ за Темних', ours: [3, 4], theirs: [1, 5] },
+];

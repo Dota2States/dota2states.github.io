@@ -462,6 +462,130 @@ async function addMatch(heroId) {
   };
 }
 
+// ---------- 🎯 Драфт: команди, кого брати, лінії, що збирати ----------
+const D = S.draft = Object.assign({ ally: [null, null, null, null, null], enemy: [null, null, null, null, null], pos: {} }, S.draft || {}); // ally[0] — це я
+const heroKey = h => h.name.replace('npc_dota_hero_', '');
+const POS_SET = Object.fromEntries(Object.entries(POS_LIST).map(([p, l]) => [p, new Set(l.split(' '))]));
+function fit(h) { // наскільки герой підходить на позиції 1–5 (ролі OpenDota + типові позиції)
+  const r = new Set(h.roles), k = heroKey(h), on = p => POS_SET[p].has(k) ? 3 : 0;
+  return [-9,
+    (r.has('Carry') ? 3 : -2) + (r.has('Escape') ? .5 : 0) - (r.has('Support') ? 2 : 0) - (on(3) || on(4) || on(5) ? 2 : 0) - (on(2) ? .5 : 0),
+    on(2) + (r.has('Nuker') ? .5 : 0) + (r.has('Carry') ? .5 : 0) - (r.has('Support') ? 1.5 : 0),
+    on(3) + (r.has('Durable') ? 1 : 0) + (r.has('Initiator') ? 1 : 0) - (r.has('Support') ? 1 : 0),
+    on(4) + (r.has('Support') ? 1 : 0) + (r.has('Disabler') ? .5 : 0) + (r.has('Initiator') ? .5 : 0) - (r.has('Carry') ? 1 : 0),
+    on(5) + (r.has('Support') ? 2 : 0) + (r.has('Disabler') ? .5 : 0) - (r.has('Carry') ? 2 : 0)];
+}
+function assign(ids, fixed = {}) { // найкращий розподіл героїв по позиціях: перебір усіх варіантів (≤ 120)
+  const F = Object.fromEntries(ids.map(id => [id, fit(heroById(id))]));
+  let best = null, bs = -1e9;
+  const rec = (i, used, cur, sc) => {
+    if (i === ids.length) { if (sc > bs) { bs = sc; best = { ...cur }; } return; }
+    for (let p = 1; p <= 5; p++) if (!(used & 1 << p) && (!fixed[ids[i]] || fixed[ids[i]] === p)) { cur[ids[i]] = p; rec(i + 1, used | 1 << p, cur, sc + F[ids[i]][p]); }
+  };
+  rec(0, 0, {}, 0);
+  return best || (Object.keys(fixed).length ? assign(ids) : {});
+}
+const EMU = {}; // матчапи ворогів: EMU[ворог][герой] = { w, n } — перемоги ворога проти героя
+async function loadMU(ids) { await Promise.all(ids.filter(id => !EMU[id]).map(async id => { EMU[id] = Object.fromEntries((await api(`heroes/${id}/matchups`, 72)).map(x => [x.hero_id, { w: x.wins, n: x.games_played }])); })); }
+// + : герой h сильніший за e. Мало ігор — підтягуємо до 50% (ніби ще 30 ігор 50/50), щоб випадкові +28% не заважали
+const advOf = (h, e) => { const m = EMU[e] && EMU[e][h]; return m && m.n >= 5 ? (.5 - (m.w + 15) / (m.n + 30)) * 100 : null; };
+const sgn = x => (x > 0 ? '+' : '') + x.toFixed(1) + '%';
+let dq = { pos: 0 };
+function recommend() {
+  const taken = new Set([...D.ally, ...D.enemy].filter(Boolean)), allies = D.ally.slice(1).filter(Boolean), enemies = D.enemy.filter(Boolean);
+  const busy = Object.values(assign(allies, D.pos)), free = [1, 2, 3, 4, 5].filter(p => !busy.includes(p));
+  const all = HEROES.filter(h => !taken.has(h.id)).map(h => {
+    const f = fit(h), p = dq.pos || free.reduce((a, b) => f[b] > f[a] ? b : a, free[0] || 1);
+    const edges = enemies.map(e => ({ e, a: advOf(h.id, e) })).filter(x => x.a != null);
+    const adv = edges.length ? edges.reduce((s, x) => s + x.a, 0) / edges.length : 0, meta = Math.max(-6, Math.min(6, wr(h) - 50));
+    return { h, p, f: f[p], adv, edges, score: adv * 1.2 + meta * .5 + Math.min(f[p], 3) }; // придатність лише «пропускає», ранжують вінрейт і контрпіки
+  }).filter(x => x.f >= 2).sort((a, b) => b.score - a.score);
+  if (dq.pos) return all.slice(0, 10);
+  const out = []; // вільна позиція: по черзі найкращий для кожної вільної позиції, щоб не було самих саппортів
+  for (let r = 0; out.length < 10 && r < 10; r++) for (const p of free) { const x = all.filter(y => y.p === p)[r]; if (x && out.length < 10) out.push(x); }
+  return out.sort((a, b) => b.score - a.score);
+}
+function vsItems(enemies, support) {
+  const ok = w => w === 'a' || (support ? w === 's' : w === 'c'), out = [];
+  for (const t of TRAITS) { const hs = enemies.filter(e => t.heroes.split(' ').includes(heroKey(heroById(e)))); if (hs.length) out.push({ t, hs }); }
+  for (const t of TRAIT_COUNT) { const hs = enemies.filter(e => heroById(e).roles.includes(t.role)); if (hs.length >= Math.max(2, Math.round(t.min * enemies.length / 5))) out.push({ t, hs }); }
+  return out.map(({ t, hs }) => ({ t, hs, items: t.items.filter(([k, w]) => ok(w) && IT[k]).map(x => x[0]) })).filter(x => x.items.length);
+}
+const slot = (side, i) => { const h = D[side][i] && heroById(D[side][i]); return `<button class="slot${h ? ' on' : ''}${side === 'ally' && !i ? ' me' : ''}" data-slot="${side}:${i}">${h ? `<img src="${heroImg(h)}" alt=""><span>${esc(h.localized_name)}</span>` : `<i>+</i><span>${side === 'ally' && !i ? 'Я' : side === 'ally' ? 'Союзник' : 'Ворог'}</span>`}</button>`; };
+const icon = id => { const h = heroById(id); return h ? `<img class="ic" src="${heroIcon(h)}" alt="${esc(h.localized_name)}" title="${esc(h.localized_name)}">` : ''; };
+async function viewDraft(v) {
+  v.innerHTML = '<p class="loading">Завантажую…</p>';
+  await Promise.all([heroes(), items()]);
+  const enemies = D.enemy.filter(Boolean), allies = D.ally.filter(Boolean), me = D.ally[0] && heroById(D.ally[0]);
+  await loadMU(enemies).catch(() => {});
+  const ours = assign(allies, D.pos), theirs = assign(enemies);
+  const rec = me ? [] : recommend();
+  let meHtml = '';
+  if (me) {
+    const f = fit(me), order = [1, 2, 3, 4, 5].sort((a, b) => f[b] - f[a]), myPos = ours[me.id], support = myPos >= 4;
+    const edges = enemies.map(e => ({ e, a: advOf(me.id, e) })).filter(x => x.a != null).sort((a, b) => a.a - b.a);
+    const vs = vsItems(enemies, support), lane = LANES.find(l => l.ours.includes(myPos));
+    meHtml = `<section class="dr-me">
+      <div class="dm-head"><img src="${heroImg(me)}" alt=""><div><p class="muted small">Ти граєш на</p><h3>${esc(me.localized_name)}</h3>
+        <p class="dm-pos">Найкраще: <b>${POS[order[0]]}</b>${f[order[1]] >= 2 ? `, також ${POS[order[1]]}` : ''}</p>
+        <p class="muted small">У цьому драфті ти — <b>${POS[myPos] || '?'}</b>${lane ? `, ${lane.name.toLowerCase()} (${lane.hint})` : ''}</p></div></div>
+      ${edges.length ? `<p class="dm-k">Ти проти їхніх героїв</p><div class="dm-edges">${edges.map(x => `<span class="${x.a >= 2 ? 'up' : x.a <= -2 ? 'down' : ''}">${icon(x.e)}${sgn(x.a)}</span>`).join('')}</div>
+        <p class="muted small">${edges[0].a <= -3 ? `⚠️ Найнебезпечніший для тебе — <b>${esc(heroById(edges[0].e).localized_name)}</b>. Не бийся з ним сам на сам.` : '👍 Явно поганих матчапів немає.'}</p>` : ''}
+    </section>
+    <section class="dr-build" id="drBuild"><p class="loading">Рахую збірку…</p></section>
+    ${vs.length ? `<section class="dr-vs"><h3>🛡 Проти цієї команди</h3>${vs.map(x => `<div class="vs-row"><p><b>${x.t.ico} ${esc(x.t.name)}</b> ${x.hs.map(icon).join('')}</p><p class="muted small">${esc(x.t.why)}</p><div class="its">${x.items.map(k => itemBtn(k)).join('')}</div></div>`).join('')}</section>` : enemies.length ? '' : '<p class="muted small dr-tip">Додай ворогів — підкажу, що збирати саме проти них.</p>'}`;
+  }
+  const laneRow = l => {
+    const o = allies.filter(id => l.ours.includes(ours[id])), t = enemies.filter(id => l.theirs.includes(theirs[id]));
+    const pairs = o.flatMap(a => t.map(b => advOf(a, b))).filter(x => x != null), adv = pairs.length ? pairs.reduce((s, x) => s + x, 0) / pairs.length : null;
+    return `<li><div class="ln-n"><b>${l.name}</b><small>${l.hint}</small></div><div class="ln-t">${o.map(icon).join('') || '<em>—</em>'}</div>
+      <span class="ln-vs ${adv == null ? '' : adv >= 1.5 ? 'up' : adv <= -1.5 ? 'down' : ''}">${adv == null ? 'vs' : sgn(adv)}</span><div class="ln-t">${t.map(icon).join('') || '<em>?</em>'}</div></li>`;
+  };
+  v.innerHTML = `<div class="draft">
+    <div class="st-head"><h2>Драфт</h2><button class="btn ghost" id="drReset">Очистити</button></div>
+    <p class="dr-k">💚 Моя команда</p><div class="slots">${[0, 1, 2, 3, 4].map(i => slot('ally', i)).join('')}</div>
+    <p class="dr-k red">❤️ Вороги</p><div class="slots">${[0, 1, 2, 3, 4].map(i => slot('enemy', i)).join('')}</div>
+    ${me ? meHtml : `<section class="dr-rec"><h3>Кого взяти</h3>
+      <p class="muted small">${enemies.length ? `Враховую, проти кого з ${enemies.length} ${plural(enemies.length, 'ворога', 'ворогів', 'ворогів')} герой сильний, вінрейт на ${RANKS[S.rank - 1]} і вільну позицію в команді.` : 'Ворогів ще не видно (ти береш першим) — показую сильних на твоєму ранзі героїв, які підходять на вільну позицію. Додаси ворогів — порахую контрпіки.'}</p>
+      <div class="chips" id="drPos">${[0, 1, 2, 3, 4, 5].map(p => `<button data-dpos="${p}" class="${dq.pos === p ? 'on' : ''}">${p ? POS[p] : 'Вільна позиція'}</button>`).join('')}</div>
+      <ol class="rec">${rec.map(x => `<li><img src="${heroImg(x.h)}" alt=""><div><p><b>${esc(x.h.localized_name)}</b> <small>${POS[x.p]}</small></p>
+        <p class="rec-why">${x.edges.filter(e => e.a >= 3).sort((a, b) => b.a - a.a).slice(0, 2).map(e => `<span class="up">контрить ${esc(heroById(e.e).localized_name)} ${sgn(e.a)}</span>`).join('')}${x.edges.filter(e => e.a <= -4).slice(0, 1).map(e => `<span class="down">слабкий проти ${esc(heroById(e.e).localized_name)}</span>`).join('')}<span>${wr(x.h)}% перемог</span></p></div>
+        <button class="btn" data-take="${x.h.id}">Беру</button></li>`).join('') || '<p class="muted">Нікого не знайшов — зніми фільтр позиції.</p>'}</ol></section>`}
+    ${allies.length + enemies.length ? `<section class="dr-lanes"><h3>🛣 Лінії</h3><p class="muted small">Як, найімовірніше, стануть обидві команди (за ролями героїв). % — наскільки наша лінія сильніша чи слабша за ворожу.</p>
+      <ul class="lanes">${LANES.map(laneRow).join('')}</ul>
+      ${allies.length ? `<p class="dm-k">Позиції нашої команди <small class="muted">(тисни, щоб змінити)</small></p><ul class="setpos">${allies.map(id => `<li>${icon(id)}<span>${esc(heroById(id).localized_name)}</span><div>${[1, 2, 3, 4, 5].map(p => `<button data-setpos="${id}:${p}" class="${ours[id] === p ? 'on' : ''}">${p}</button>`).join('')}</div></li>`).join('')}</ul>` : ''}</section>` : ''}
+  </div>`;
+  v.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.slot) { const [side, i] = b.dataset.slot.split(':'); return heroPicker(side, +i); }
+    if (b.dataset.take) { D.ally[0] = +b.dataset.take; S.hero = D.ally[0]; save(); toast('🎮 Готово! Нижче — лінія і що збирати.'); return render(); }
+    if (b.dataset.dpos != null) { dq.pos = +b.dataset.dpos; return render(); }
+    if (b.dataset.setpos) { const [id, p] = b.dataset.setpos.split(':').map(Number); for (const k in D.pos) if (D.pos[k] === p) delete D.pos[k]; D.pos[id] = p; save(); return render(); }
+    if (b.id === 'drReset' && confirm('Очистити обидві команди?')) { D.ally = [null, null, null, null, null]; D.enemy = [null, null, null, null, null]; D.pos = {}; save(); render(); }
+  };
+  if (me) build(me.id).then(bd => {
+    const el = $('#drBuild'); if (!el) return;
+    el.innerHTML = `<h3>🧺 Що збирати</h3>
+    <div class="ph"><p class="ph-k">Старт</p><div class="its">${bd.start.map(k => itemBtn(k)).join('')}</div></div>
+    <div class="ph"><p class="ph-k">Рання гра</p><div class="its">${bd.early.map(k => itemBtn(k)).join('')}</div></div>
+    ${bd.core.length ? `<div class="ph"><p class="ph-k">Основні предмети по черзі</p><ol class="core">${bd.core.map(x => `<li>${itemBtn(x.k)}<small>${x.good ? `до ${x.good} хв` : `~${x.med} хв`}</small></li>`).join('')}</ol></div>` : ''}
+    <div class="ph"><p class="ph-k">Пізня гра</p><div class="its">${bd.late.map(k => itemBtn(k)).join('')}</div></div>
+    <a class="more" href="#hero/${me.id}">Детальніше про таймінги й контрпіки ›</a>`;
+  }).catch(() => { const el = $('#drBuild'); if (el) el.innerHTML = '<p class="muted">Не вдалося завантажити збірку — перевір інтернет.</p>'; });
+}
+function heroPicker(side, i) {
+  const cur = D[side][i], taken = new Set([...D.ally, ...D.enemy].filter(Boolean));
+  const grid = q => HEROES.filter(h => !q || h.localized_name.toLowerCase().includes(q) || (h.aliases || []).some(a => String(a).toLowerCase().startsWith(q)))
+    .map(h => `<button class="pk" data-pk="${h.id}" ${taken.has(h.id) && h.id !== cur ? 'disabled' : ''}><img loading="lazy" src="${heroIcon(h)}" alt=""><span>${esc(h.localized_name)}</span></button>`).join('');
+  sheet(`<h3>${side === 'ally' ? (i ? 'Союзник' : 'Мій герой') : 'Ворог'}</h3><input class="search" id="pq" type="search" placeholder="Пошук героя"><div class="pk-grid" id="pkg">${grid('')}</div>
+    ${cur ? '<button class="btn ghost big" id="pkDel">Прибрати з драфту</button>' : ''}`);
+  $('#pq').oninput = e => { $('#pkg').innerHTML = grid(e.target.value.trim().toLowerCase()); };
+  const set = id => { delete D.pos[cur]; D[side][i] = id; if (side === 'ally' && !i) S.hero = id; save(); $('#sheet').close(); render(); };
+  $('#sheetBody').onclick = e => { const b = e.target.closest('[data-pk]'); if (b && !b.disabled) set(+b.dataset.pk); if (e.target.id === 'pkDel') set(null); };
+}
+console.assert((() => { const keep = HEROES; HEROES = [{ id: 1, name: 'npc_dota_hero_antimage', roles: ['Carry', 'Escape'] }, { id: 2, name: 'npc_dota_hero_crystal_maiden', roles: ['Support', 'Disabler'] }, { id: 3, name: 'npc_dota_hero_axe', roles: ['Initiator', 'Durable', 'Carry'] }];
+  const a = assign([1, 2, 3]); HEROES = keep; return a[1] === 1 && a[2] === 5 && a[3] === 3; })(), 'assign');
+
 // ---------- Поради ----------
 function viewGuide() {
   const when = e => e.list ? { siege: '5:00, 10:00… кожні 5 хв; після 30:00 — кожні 2,5 хв', water: '2:00 і 4:00', neutral: '15:00, 30:00, 50:00, 65:00', tormentor: '15:00, потім через 10 хв після вбивства' }[e.id] : `${mmss(e.at)}, далі кожні ${e.every % 60 ? mmss(e.every) : e.every / 60 + ' хв'}`;
@@ -498,6 +622,7 @@ async function render() {
     else if (r === 'hero') await viewHero(nv, arg);
     else if (r === 'items') await viewItems(nv);
     else if (r === 'stats') await viewStats(nv);
+    else if (r === 'draft') await viewDraft(nv);
     else if (r === 'guide') { nv.innerHTML = viewGuide(); $('#gq', nv).addEventListener('input', e => { $('#gl').innerHTML = glossHtml(e.target.value.toLowerCase()); }); }
     else { nv.innerHTML = viewMatch(); bindMatch(nv); }
   } catch (e) { nv.innerHTML = `<p class="muted">Не вдалося завантажити дані: ${esc(e.message)}. Перевір інтернет і спробуй ще раз.</p>`; }
