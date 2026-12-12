@@ -92,16 +92,38 @@ async function keepAwake() {
   try { if (S.clock.run && !wake && document.visibilityState === 'visible') { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => wake = null); } else if (!S.clock.run && wake) { wake.release(); wake = null; } } catch (e) { /* немає Wake Lock — не страшно */ }
 }
 document.addEventListener('visibilitychange', keepAwake);
+// Голос: заздалегідь записані фрази (чоловічий голос Остап, voice/*.mp3 — генерує gen-voice.py).
+// Без запису — системний український голос; якщо його немає, лише сигнал (чужий голос читає українську як робот)
+const NUM = { 5: "п'ять", 8: 'вісім', 10: 'десять', 15: "п'ятнадцять", 20: 'двадцять', 30: 'тридцять' };
+const sayText = (e, n) => `${e.say || e.name} через ${NUM[n] || n} ${plural(n, 'секунду', 'секунди', 'секунд')}`;
+const vo = new Audio();
+function synth(text) {
+  if (!window.speechSynthesis) return false;
+  const vs = speechSynthesis.getVoices().filter(v => /^uk/i.test(v.lang));
+  if (!vs.length) return false;
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = vs.find(v => /ostap|остап|male/i.test(v.name)) || vs[0]; u.lang = u.voice.lang;
+  speechSynthesis.cancel(); speechSynthesis.speak(u); return true;
+}
+function speak(text, clip) {
+  let done = false;
+  const fb = () => { if (!done) { done = true; if (!synth(text)) beep(); } };
+  vo.onerror = fb; vo.src = clip;
+  vo.play().then(() => { done = true; }, fb);
+}
 let audio = null;
-function alertEv(text) {
-  if (S.vib && navigator.vibrate) navigator.vibrate([180, 80, 180]);
+function beep() {
   try {
     audio ||= new (window.AudioContext || window.webkitAudioContext)();
     const o = audio.createOscillator(), g = audio.createGain();
     o.frequency.value = 880; g.gain.setValueAtTime(.18, audio.currentTime); g.gain.exponentialRampToValueAtTime(.001, audio.currentTime + .5);
     o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + .5);
   } catch (e) { /* без звуку */ }
-  if (S.voice && window.speechSynthesis) { const u = new SpeechSynthesisUtterance(text); u.lang = 'uk-UA'; speechSynthesis.cancel(); speechSynthesis.speak(u); }
+}
+function alertEv(e, n) {
+  const text = sayText(e, n);
+  if (S.vib && navigator.vibrate) navigator.vibrate([180, 80, 180]);
+  if (S.voice) speak(text, `voice/${e.id}-${n}.mp3`); else beep();
   toast('🔔 ' + text);
 }
 function upcoming(t) {
@@ -110,7 +132,7 @@ function upcoming(t) {
   if (r) {
     if (r.aegis >= t) list.push({ e: { id: 'aegis', ico: '🛡', name: 'Аегіс зникне', why: 'Аегіс діє 5 хвилин після вбивства Рошана. Хто його несе — має бути агресивним, поки він є.' }, at: r.aegis });
     if (r.min >= t) list.push({ e: { id: 'roshmin', ico: '🐉', name: 'Рошан може відродитися', why: 'З цього моменту Рошан може з\'явитися знову. Перевір яму або постав вард.' }, at: r.min });
-    if (r.max >= t) list.push({ e: { id: 'roshmax', ico: '🐉', name: 'Рошан точно живий', why: 'До цього часу Рошан гарантовано відродиться.' }, at: r.max });
+    if (r.max >= t) list.push({ e: { id: 'roshmax', ico: '🐉', name: 'Рошан точно живий', say: 'Рошан точно відродиться', why: 'До цього часу Рошан гарантовано відродиться.' }, at: r.max });
   }
   return list.sort((a, b) => a.at - b.at);
 }
@@ -119,7 +141,7 @@ function tick() {
   // сповіщення — на будь-якій вкладці
   if (S.clock.run) for (const { e, at } of list) {
     const lead = e.lead || S.lead, rem = at - t, key = e.id + '@' + at;
-    if (rem <= lead && rem > lead - 3 && !fired.has(key)) { fired.add(key); alertEv(`${e.name} через ${Math.round(rem)} ${plural(Math.round(rem), 'секунду', 'секунди', 'секунд')}`); }
+    if (rem <= lead && rem > lead - 3 && !fired.has(key)) { fired.add(key); alertEv(e, lead); }
   }
   const el = $('#clk');
   if (!el) return;
@@ -136,7 +158,7 @@ function tick() {
   const r = roshInfo(ct);
   $('#roshState').innerHTML = r ? `${ct < r.min ? `🐉 Респ між <b>${mmss(r.min)}</b> і <b>${mmss(r.max)}</b>` : ct < r.max ? '🐉 Рошан <b>може бути живим</b> — перевір!' : '🐉 Рошан <b>живий</b>'}${ct < r.aegis ? ` · 🛡 аегіс до <b>${mmss(r.aegis)}</b>` : ''}<small> · вбито ${S.roshKills} ${plural(S.roshKills, 'раз', 'рази', 'разів')}</small>`
     : '🐉 Рошан живий. Убили — тисни кнопку, порахую респ і аегіс.';
-  $('#tormState').innerHTML = S.torm != null ? `🔷 Тормент знову о <b>${mmss(S.torm)}</b>` : `🔷 Перший Тормент о <b>15:00</b>`;
+  $('#tormState').innerHTML = S.torm != null ? `🔷 Терментор знову о <b>${mmss(S.torm)}</b>` : `🔷 Перший Терментор о <b>15:00</b>`;
   heroNow(ct);
 }
 setInterval(tick, 250);
@@ -170,11 +192,11 @@ function viewMatch() {
       <p id="roshState"></p>
       <div class="obj-btns"><button class="danger" id="roshKill">🐉 Рошан убитий</button>${S.rosh != null ? '<button id="roshUndo">Скасувати</button>' : ''}</div>
       <p id="tormState"></p>
-      <div class="obj-btns"><button id="tormKill">🔷 Тормент убитий</button>${S.torm != null ? '<button id="tormUndo">Скасувати</button>' : ''}</div>
+      <div class="obj-btns"><button id="tormKill">🔷 Терментор убитий</button>${S.torm != null ? '<button id="tormUndo">Скасувати</button>' : ''}</div>
     </section>
     <details class="ev-set"><summary>🔔 Які таймери показувати і як нагадувати</summary>
       <div class="set-row"><label>Нагадувати за <select id="leadSel">${[5, 10, 15, 20, 30].map(x => `<option ${x === S.lead ? 'selected' : ''}>${x}</option>`).join('')}</select> с до події</label></div>
-      <div class="set-row"><label class="sw"><input type="checkbox" id="voiceOn" ${S.voice ? 'checked' : ''}> Голосом</label><label class="sw"><input type="checkbox" id="vibOn" ${S.vib ? 'checked' : ''}> Вібрацією</label></div>
+      <div class="set-row"><label class="sw"><input type="checkbox" id="voiceOn" ${S.voice ? 'checked' : ''}> Голосом</label><button type="button" class="vtest" id="voiceTest">▶ Послухати</button><label class="sw"><input type="checkbox" id="vibOn" ${S.vib ? 'checked' : ''}> Вібрацією</label></div>
       <ul class="ev-toggles">${EVENTS.map(e => `<li><label class="sw"><input type="checkbox" data-ev="${e.id}" ${evOn(e) ? 'checked' : ''}> ${e.ico} ${esc(e.name)}</label><p>${esc(e.why)}</p></li>`).join('')}</ul>
       <p class="muted small">Таймінги для патча ${PATCH}. Екран не гасне, поки таймер іде.</p>
     </details>
@@ -184,9 +206,10 @@ function bindMatch(v) {
   v.addEventListener('click', e => {
     const b = e.target.closest('button, li[data-id], #evBig');
     if (!b) return;
+    if (b.id === 'voiceTest') return speak(sayText(EVENTS.find(x => x.id === 'tormentor'), S.lead), `voice/tormentor-${S.lead}.mp3`);
     if (b.dataset.adj) return setClock(now() + +b.dataset.adj);
-    if (b.id === 'clkBtn') return setClock(now(), !S.clock.run);
-    if (b.id === 'clkReset') { if (S.clock.base || S.clock.run) { if (!confirm('Почати нову гру? Таймер, Рошан і Тормент скинуться.')) return; } S.rosh = null; S.roshKills = 0; S.torm = null; setClock(0, false); return render(); }
+    if (b.id === 'clkBtn') { if (!S.clock.run && S.voice) { speak('Таймер запущено', 'voice/start.mp3'); EVENTS.filter(evOn).forEach(x => fetch(`voice/${x.id}-${x.lead || S.lead}.mp3`).catch(() => {})); } return setClock(now(), !S.clock.run); }
+    if (b.id === 'clkReset') { if (S.clock.base || S.clock.run) { if (!confirm('Почати нову гру? Таймер, Рошан і Терментор скинуться.')) return; } S.rosh = null; S.roshKills = 0; S.torm = null; setClock(0, false); return render(); }
     if (b.id === 'roshKill') { S.rosh = Math.floor(now()); S.roshKills++; save(); toast('🐉 Записав. Аегіс — 5 хв, респ — у вікні нижче.'); return render(); }
     if (b.id === 'roshUndo') { S.roshKills = Math.max(0, S.roshKills - 1); S.rosh = null; save(); return render(); }
     if (b.id === 'tormKill') { S.torm = Math.floor(now()) + ROSH.torm; save(); return render(); }
@@ -199,7 +222,7 @@ function bindMatch(v) {
     e.preventDefault();
     const m = $('#syncIn').value.trim().replace(/[−–]/, '-').match(/^(-)?(\d{1,3})(?::|\.|\s)?(\d{2})$/);
     if (!m) return toast('Введи час як у грі, напр. 12:34');
-    setClock((m[1] ? -1 : 1) * (+m[2] * 60 + +m[3]), true); $('#syncIn').value = ''; toast('⏱ Таймер іде разом з грою');
+    if (S.voice) speak('Таймер запущено', 'voice/start.mp3'); setClock((m[1] ? -1 : 1) * (+m[2] * 60 + +m[3]), true); $('#syncIn').value = ''; toast('⏱ Таймер іде разом з грою');
   });
   v.addEventListener('change', e => {
     const x = e.target;

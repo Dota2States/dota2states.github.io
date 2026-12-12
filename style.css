@@ -201,3 +201,4 @@ dialog#sheet::backdrop { background: rgba(0, 0, 0, .6); backdrop-filter: blur(3p
 
 .toast { position: fixed; z-index: 20; left: 50%; bottom: calc(86px + env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100% - 32px); padding: 11px 16px; border-radius: 14px;
   background: var(--ink); color: var(--bg); font-weight: 600; font-size: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
+.vtest { border: 0; border-radius: 99px; padding: 5px 12px; background: var(--s2); font-size: 13px; font-weight: 700; }
