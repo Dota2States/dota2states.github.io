@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dota2States — помічник гравця Dota 2</title>
+<meta name="description" content="Таймер рун, Рошана і кріпів, збірки героїв з таймінгами, предмети простими словами і твоя статистика ігор.">
+<meta name="theme-color" content="#0B0E14">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#match"><img src="icon-192.png" alt="" width="30" height="30"><span>Dota2<b>States</b></span></a>
+  <button class="install" id="install" hidden>📲 Встановити</button>
+</header>
+<main id="view"></main>
+<nav class="nav" aria-label="Розділи">
+  <a href="#match"><span>⏱</span>Матч</a>
+  <a href="#heroes"><span>🦸</span>Герої</a>
+  <a href="#items"><span>🛒</span>Предмети</a>
+  <a href="#stats"><span>📊</span>Статистика</a>
+  <a href="#guide"><span>💡</span>Поради</a>
+</nav>
+<dialog id="sheet"><button id="sheetX" class="x" aria-label="Закрити">✕</button><div id="sheetBody"></div></dialog>
+<div id="toast" class="toast" hidden role="status"></div>
+<script src="data.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>

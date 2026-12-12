@@ -1,0 +1,16 @@
+{
+  "name": "Dota2States — помічник гравця",
+  "short_name": "Dota2States",
+  "description": "Таймер рун і Рошана, збірки героїв, предмети простими словами, статистика ігор",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0B0E14",
+  "theme_color": "#0B0E14",
+  "lang": "uk",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
