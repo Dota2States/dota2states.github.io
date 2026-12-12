@@ -250,3 +250,25 @@ dialog#sheet::backdrop { background: rgba(0, 0, 0, .6); backdrop-filter: blur(3p
 .pk img { width: 32px; height: 32px; } .pk span { font-size: 11px; line-height: 1.15; text-align: center; }
 .pk:disabled { opacity: .25; }
 .nav a { font-size: 10.5px; }
+
+/* 🤝 Зв'язки */
+.cb { display: grid; grid-template-columns: 150px 1fr; gap: 14px; margin: 10px 0; padding: 14px; border-radius: 20px; background: var(--s1); border: 1px solid var(--line); }
+.cb.have { border-color: #2C5A34; background: linear-gradient(120deg, #12261A, var(--s1) 60%); }
+.cb.idea { border-color: #4A3818; background: linear-gradient(120deg, #2B2210, var(--s1) 60%); }
+.cb.enemy { border-color: #5A2A1C; background: linear-gradient(120deg, #2F1411, var(--s1) 60%); }
+.cb-duo { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.cb-duo img { display: block; width: 100%; border-radius: 10px; box-shadow: 0 8px 18px -10px #000; }
+.cb-duo a:last-child img { transform: translateX(14px); width: calc(100% - 14px); }
+.cb-duo b { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--gold); color: #000; font-size: 18px; z-index: 1; box-shadow: 0 0 0 4px var(--s1); }
+.cb-body p { margin: 0 0 6px; font-size: 13.5px; color: var(--mute); }
+.cb-lane { font-size: 11.5px !important; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--gold) !important; }
+.cb.enemy .cb-lane { color: #FF9C8F !important; } .cb.have .cb-lane { color: #7EE787 !important; }
+.cb h4 { margin: 0 0 6px; font-size: 17px; } .cb h4 small { display: block; font-size: 12px; font-weight: 500; color: var(--mute); }
+.cb ol { margin: 0 0 8px; padding-left: 18px; font-size: 13.5px; } .cb ol li { margin: 2px 0; }
+.cb-ab { display: flex; flex-wrap: wrap; gap: 4px; } .cb-ab span { padding: 2px 8px; border-radius: 99px; background: var(--s2); color: var(--ink); font-size: 11.5px; font-weight: 600; }
+.cb-all { margin-top: 8px; } .cb-all summary { cursor: pointer; padding: 10px 0; font-weight: 700; color: var(--mute); }
+.rec-why .cbt { color: var(--gold); font-weight: 700; }
+@media (max-width: 560px) {
+  .cb { grid-template-columns: 1fr; }
+  .cb-duo { flex-direction: row; } .cb-duo a { flex: 1; } .cb-duo a:last-child img { transform: none; width: 100%; }
+}

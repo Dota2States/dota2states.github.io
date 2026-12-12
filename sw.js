@@ -1,7 +1,7 @@
 // Працює без інтернету: файли додатку — на телефоні; спершу мережа (щоб оновлення доходили), без мережі — копія.
 // Дані OpenDota кешує сам app.js (Cache API 'od-v1'), картинки героїв/предметів — тут.
-const CACHE = 'd2s-v3';
-const FILES = ['./', 'index.html', 'app.js?v=3', 'data.js?v=3', 'style.css?v=3', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'd2s-v4';
+const FILES = ['./', 'index.html', 'app.js?v=4', 'data.js?v=4', 'style.css?v=4', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).catch(() => {})); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'od-v1' && k !== 'd2s-img').map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

@@ -58,8 +58,11 @@ async function build(id) {
   const mid = top(pop.mid_game_items, 6, (k, v) => v.cost >= 1000 && v.created && !isCons(k, v));
   const late = top(pop.late_game_items, 6, (k, v) => v.cost >= 1500 && v.created && !isCons(k, v));
   const coreKeys = [...early.filter(k => IT[k].created && IT[k].cost >= 1000).slice(0, 2), ...mid.slice(0, 3), ...late.slice(0, 3)];
-  const core = (await Promise.all(coreKeys.map(k => api(`scenarios/itemTimings?item=${k}&hero_id=${id}`, 72).then(r => timing(k, r)).catch(() => null)))).filter(Boolean).sort((a, b) => a.med - b.med);
-  return BUILD[id] = { start, early, mid, late, core };
+  let failed = 0;
+  const core = (await Promise.all(coreKeys.map(k => api(`scenarios/itemTimings?item=${k}&hero_id=${id}`, 72).then(r => timing(k, r)).catch(() => { failed++; return null; })))).filter(Boolean).sort((a, b) => a.med - b.med);
+  const res = { start, early, mid, late, core, failed };
+  if (!failed) BUILD[id] = res; // помилка (напр. ліміт OpenDota 60 запитів/хв) — не запам'ятовуємо, наступного разу спробуємо знову
+  return res;
 }
 // OpenDota групує покупки за часом (time — «до N секунд»); рахуємо типовий час і до якого часу вінрейт ще ≥ 50%
 function timing(k, rows) {
@@ -165,8 +168,12 @@ setInterval(tick, 250);
 async function heroNow(ct) {
   const box = $('#heroNow');
   if (!box || !S.hero || !HEROES) return;
-  const h = heroById(S.hero), b = BUILD[S.hero];
-  if (!b) { if (!heroNow.busy) { heroNow.busy = true; build(S.hero).then(() => heroNow.busy = false, () => heroNow.busy = false); } return; }
+  const h = heroById(S.hero), part = heroNow.part && heroNow.part.id === S.hero ? heroNow.part.b : null, b = BUILD[S.hero] || part;
+  if ((!b || b.failed) && !heroNow.busy && Date.now() > (heroNow.retry || 0)) { // не частіше разу на хвилину, щоб не впертися в ліміт OpenDota
+    heroNow.busy = true; heroNow.retry = Date.now() + 60000; const id = S.hero;
+    build(id).then(r => { heroNow.busy = false; heroNow.part = { id, b: r }; }, () => { heroNow.busy = false; });
+  }
+  if (!b) return;
   const min = ct / 60, nx = b.core.find(x => x.med > min) || b.core[b.core.length - 1];
   const html = `<img src="${heroImg(h)}" alt=""><div><p class="hn-k">Граєш на <b>${esc(h.localized_name)}</b></p>${nx ? `<p class="hn-next">Ціль зараз: <button class="ilink" data-item="${nx.k}"><img src="${itemImg(nx.k)}" alt="">${esc(IT[nx.k].dname)}</button></p><p class="hn-t">${nx.good ? `встигни до ${nx.good} хв — тоді частіше перемагають` : `зазвичай збирають до ${nx.med} хв`}</p>` : ''}</div><a class="hn-go" href="#hero/${h.id}" aria-label="Відкрити героя">›</a>`;
   if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
@@ -281,6 +288,7 @@ async function viewHero(v, id) {
     <div class="hp-act"><button class="btn ${S.hero === h.id ? 'on' : ''}" id="pickHero">${S.hero === h.id ? '✓ Граю на ньому' : '🎮 Граю на ньому зараз'}</button><button class="btn ghost" id="addHeroMatch">+ Записати гру</button></div>
     ${games.length ? `<p class="hp-mine">Твої ігри на ньому: <b>${games.length}</b>, перемог <b>${pct(wins, games.length)}%</b></p>` : ''}
     <section class="bld" id="bld"><p class="loading">Рахую збірку…</p></section>
+    ${COMBOS.some(c => [c.a, c.b].includes(heroKey(h))) ? `<section class="dr-cb"><h3>🤝 Зв'язки на лінії</h3>${COMBOS.filter(c => [c.a, c.b].includes(heroKey(h))).map(c => comboCard(c)).join('')}</section>` : ''}
     <section class="mu" id="mu"></section>
   </div>`;
   $('#pickHero').onclick = () => { S.hero = S.hero === h.id ? null : h.id; save(); render(); if (S.hero) toast('Готово! На вкладці «Матч» буде підказка, що збирати.'); };
@@ -297,7 +305,7 @@ async function viewHero(v, id) {
       <div class="ph"><p class="ph-k">👑 Пізня гра</p><div class="its">${b.late.map(k => itemBtn(k)).join('')}</div></div>
       ${tl ? `<h3 class="tl-h">⏱ Ідеальні таймінги</h3>
       <p class="muted small">З реальних ігор: до якої хвилини треба зібрати предмет, щоб перемагати частіше. Смужки — відсоток перемог залежно від того, коли предмет зібрали.</p>
-      <ol class="tl">${tl}</ol>` : ''}`;
+      <ol class="tl">${tl}</ol>` : b.failed ? '<p class="muted small">⏱ Таймінги зараз не завантажились (OpenDota тимчасово обмежує запити). Спробуй за хвилину.</p>' : ''}`;
   } catch (e) { $('#bld').innerHTML = `<p class="muted">Не вдалося завантажити збірку (${esc(e.message)}). Перевір інтернет.</p>`; }
   try {
     const mu = (await api(`heroes/${h.id}/matchups`, 72)).filter(x => x.games_played >= 15).map(x => ({ h: heroById(x.hero_id), w: x.wins / x.games_played })).filter(x => x.h);
@@ -493,12 +501,13 @@ const sgn = x => (x > 0 ? '+' : '') + x.toFixed(1) + '%';
 let dq = { pos: 0 };
 function recommend() {
   const taken = new Set([...D.ally, ...D.enemy].filter(Boolean)), allies = D.ally.slice(1).filter(Boolean), enemies = D.enemy.filter(Boolean);
-  const busy = Object.values(assign(allies, D.pos)), free = [1, 2, 3, 4, 5].filter(p => !busy.includes(p));
+  const busy = Object.values(assign(allies, D.pos)), free = [1, 2, 3, 4, 5].filter(p => !busy.includes(p)), ak = new Set(allies.map(id => heroKey(heroById(id))));
   const all = HEROES.filter(h => !taken.has(h.id)).map(h => {
     const f = fit(h), p = dq.pos || free.reduce((a, b) => f[b] > f[a] ? b : a, free[0] || 1);
     const edges = enemies.map(e => ({ e, a: advOf(h.id, e) })).filter(x => x.a != null);
     const adv = edges.length ? edges.reduce((s, x) => s + x.a, 0) / edges.length : 0, meta = Math.max(-6, Math.min(6, wr(h) - 50));
-    return { h, p, f: f[p], adv, edges, score: adv * 1.2 + meta * .5 + Math.min(f[p], 3) }; // придатність лише «пропускає», ранжують вінрейт і контрпіки
+    const cb = comboWith(heroKey(h), ak);
+    return { h, p, f: f[p], adv, edges, cb, score: adv * 1.2 + meta * .5 + Math.min(f[p], 3) + (cb ? 3 : 0) }; // придатність лише «пропускає», ранжують вінрейт і контрпіки
   }).filter(x => x.f >= 2).sort((a, b) => b.score - a.score);
   if (dq.pos) return all.slice(0, 10);
   const out = []; // вільна позиція: по черзі найкращий для кожної вільної позиції, щоб не було самих саппортів
@@ -513,6 +522,35 @@ function vsItems(enemies, support) {
 }
 const slot = (side, i) => { const h = D[side][i] && heroById(D[side][i]); return `<button class="slot${h ? ' on' : ''}${side === 'ally' && !i ? ' me' : ''}" data-slot="${side}:${i}">${h ? `<img src="${heroImg(h)}" alt=""><span>${esc(h.localized_name)}</span>` : `<i>+</i><span>${side === 'ally' && !i ? 'Я' : side === 'ally' ? 'Союзник' : 'Ворог'}</span>`}</button>`; };
 const icon = id => { const h = heroById(id); return h ? `<img class="ic" src="${heroIcon(h)}" alt="${esc(h.localized_name)}" title="${esc(h.localized_name)}">` : ''; };
+const heroByKey = k => HEROES.find(h => heroKey(h) === k);
+const comboWith = (k, keys) => COMBOS.find(c => (c.a === k && keys.has(c.b)) || (c.b === k && keys.has(c.a)));
+function comboCard(c, note = '', cls = '') {
+  const A = heroByKey(c.a), B = heroByKey(c.b);
+  if (!A || !B) return '';
+  return `<article class="cb ${cls}"><div class="cb-duo"><a href="#hero/${A.id}"><img src="${heroImg(A)}" alt=""></a><b>+</b><a href="#hero/${B.id}"><img src="${heroImg(B)}" alt=""></a></div>
+    <div class="cb-body"><p class="cb-lane">${LANE_NAME[c.lane]}${note ? ` · ${note}` : ''}</p><h4>${esc(c.title)} <small>${esc(A.localized_name)} + ${esc(B.localized_name)}</small></h4>
+    <p>${esc(c.why)}</p><ol>${c.how.map(x => `<li>${esc(x)}</li>`).join('')}</ol><p class="cb-ab">${c.abil.map(x => `<span>${esc(x)}</span>`).join('')}</p></div></article>`;
+}
+function combosHtml(meId, allies, enemies) {
+  const ak = new Set(allies.map(id => heroKey(heroById(id)))), ek = new Set(enemies.map(id => heroKey(heroById(id))));
+  const out = [];
+  if (meId) { // зв'язки з моїм героєм: хто з союзників уже є, кого ще можна взяти
+    const mk = heroKey(heroById(meId));
+    for (const c of COMBOS.filter(c => c.a === mk || c.b === mk)) {
+      const pk = c.a === mk ? c.b : c.a;
+      out.push(ak.has(pk) ? comboCard(c, '✅ партнер уже в команді', 'have') : ek.has(pk) ? '' : comboCard(c, '💡 попроси союзника взяти', 'idea'));
+    }
+  }
+  if (!meId) for (const c of COMBOS) { // мене ще нема: підказати партнера для союзника
+    const have = ak.has(c.a) ? c.a : ak.has(c.b) ? c.b : null, pk = have === c.a ? c.b : c.a;
+    if (have && !ak.has(pk) && !ek.has(pk)) out.push(comboCard(c, `💡 візьми ${esc(heroByKey(pk)?.localized_name || '')} — зв'язка з ${esc(heroByKey(have)?.localized_name || '')}`, 'idea'));
+  }
+  for (const c of COMBOS) if (ak.has(c.a) && ak.has(c.b) && !(meId && [c.a, c.b].includes(heroKey(heroById(meId))))) out.push(comboCard(c, '✅ у вашій команді', 'have'));
+  for (const c of COMBOS) if (ek.has(c.a) && ek.has(c.b)) out.push(comboCard(c, '⚠️ у ворогів — не стійте купою, тримай BKB/Force', 'enemy'));
+  const all = Object.keys(LANE_NAME).map(l => `<p class="dm-k">${LANE_NAME[l]}</p>${COMBOS.filter(c => c.lane === l).map(c => comboCard(c)).join('')}`).join('');
+  return `<section class="dr-cb"><h3>🤝 Зв'язки на лінії</h3>${out.filter(Boolean).join('') || '<p class="muted small">Поки в драфті немає відомих зв\'язок. Нижче — усі, які я знаю.</p>'}
+    <details class="cb-all"><summary>Усі зв'язки (${COMBOS.length})</summary>${all}</details></section>`;
+}
 async function viewDraft(v) {
   v.innerHTML = '<p class="loading">Завантажую…</p>';
   await Promise.all([heroes(), items()]);
@@ -549,8 +587,9 @@ async function viewDraft(v) {
       <p class="muted small">${enemies.length ? `Враховую, проти кого з ${enemies.length} ${plural(enemies.length, 'ворога', 'ворогів', 'ворогів')} герой сильний, вінрейт на ${RANKS[S.rank - 1]} і вільну позицію в команді.` : 'Ворогів ще не видно (ти береш першим) — показую сильних на твоєму ранзі героїв, які підходять на вільну позицію. Додаси ворогів — порахую контрпіки.'}</p>
       <div class="chips" id="drPos">${[0, 1, 2, 3, 4, 5].map(p => `<button data-dpos="${p}" class="${dq.pos === p ? 'on' : ''}">${p ? POS[p] : 'Вільна позиція'}</button>`).join('')}</div>
       <ol class="rec">${rec.map(x => `<li><img src="${heroImg(x.h)}" alt=""><div><p><b>${esc(x.h.localized_name)}</b> <small>${POS[x.p]}</small></p>
-        <p class="rec-why">${x.edges.filter(e => e.a >= 3).sort((a, b) => b.a - a.a).slice(0, 2).map(e => `<span class="up">контрить ${esc(heroById(e.e).localized_name)} ${sgn(e.a)}</span>`).join('')}${x.edges.filter(e => e.a <= -4).slice(0, 1).map(e => `<span class="down">слабкий проти ${esc(heroById(e.e).localized_name)}</span>`).join('')}<span>${wr(x.h)}% перемог</span></p></div>
+        <p class="rec-why">${x.cb ? `<span class="cbt">🤝 зв'язка з ${esc(heroByKey(x.cb.a === heroKey(x.h) ? x.cb.b : x.cb.a).localized_name)}</span>` : ''}${x.edges.filter(e => e.a >= 3).sort((a, b) => b.a - a.a).slice(0, 2).map(e => `<span class="up">контрить ${esc(heroById(e.e).localized_name)} ${sgn(e.a)}</span>`).join('')}${x.edges.filter(e => e.a <= -4).slice(0, 1).map(e => `<span class="down">слабкий проти ${esc(heroById(e.e).localized_name)}</span>`).join('')}<span>${wr(x.h)}% перемог</span></p></div>
         <button class="btn" data-take="${x.h.id}">Беру</button></li>`).join('') || '<p class="muted">Нікого не знайшов — зніми фільтр позиції.</p>'}</ol></section>`}
+    ${combosHtml(me && me.id, allies, enemies)}
     ${allies.length + enemies.length ? `<section class="dr-lanes"><h3>🛣 Лінії</h3><p class="muted small">Як, найімовірніше, стануть обидві команди (за ролями героїв). % — наскільки наша лінія сильніша чи слабша за ворожу.</p>
       <ul class="lanes">${LANES.map(laneRow).join('')}</ul>
       ${allies.length ? `<p class="dm-k">Позиції нашої команди <small class="muted">(тисни, щоб змінити)</small></p><ul class="setpos">${allies.map(id => `<li>${icon(id)}<span>${esc(heroById(id).localized_name)}</span><div>${[1, 2, 3, 4, 5].map(p => `<button data-setpos="${id}:${p}" class="${ours[id] === p ? 'on' : ''}">${p}</button>`).join('')}</div></li>`).join('')}</ul>` : ''}</section>` : ''}
